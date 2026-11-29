@@ -354,18 +354,20 @@ c ... Real multichannel states from Numerov solutions ...........
           cycle ! go to next energy
  
          case (1)  ! CC continuum wfs
-c *** Scattering states with numerov solution ................
+c *** Scattering states solution ..............................
          if (method.eq.10) then
+c ... Method 10: Log-derivative method (Johnson 1973)
           call schcc_logder(nch,ecm,zc*zv,inc,ql,factor,dr,r0,
      &                    nrint,wf,phase,smat,info,eph)
           wfc(ie,1:nch,1:nrint)=wf(1:nch,1:nrint)
          else if (.not.ifrmat) then
+c ... Method 4 (default): Modified Numerov (schcc_erwin)
           call schcc_erwin(nch,ecm,zc*zv,inc,ql,factor,dr,r0,
      &                    nrint,wf,phase,smat,method,info,eph)
 
            wfc(ie,1:nch,1:nrint)=wf(1:nch,1:nrint)
          else    
-c *** Scattering states with R-matrix solution ................                                              
+c ... Method 5: R-matrix solution .............................
           nopen=0
           do ich=1,nch
            aux=ecm+ech(inc)-ech(ich)

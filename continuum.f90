@@ -552,10 +552,11 @@ c     ........................................................
       
       if (method.eq.0) method=4
       
-      if (method.eq.5) then
+      if (method.eq.4) then
+       write(*,*)' Using Modified Numerov (schcc_erwin)'
+      else if (method.eq.5) then
        write(*,*)' Using R-matrix with nbas=',nbas,' ns=',ns
-      endif
-      if (method.eq.10) then
+      else if (method.eq.10) then
        write(*,*)' Using Log-derivative method (Johnson 1973)'
       endif
       
