@@ -67,6 +67,10 @@ c changed in v2.3
 
       do iq=1,nquad
       raux=rquad(iq)
+      if (raux.lt.rmin.or.raux.gt.rvec(nr)) then
+        frad(jset,ie,iq,ich)=cmplx(0.d0,0.d0)
+        cycle
+      endif
 !      faux=cfival(raux,rvec,yvp,nr,alpha) ! R(r)
       faux=FFC4((raux-rmin)/dr,yvp,nr)
       frad(jset,ie,iq,ich)=faux*raux     ! u(r)=r*R(r)

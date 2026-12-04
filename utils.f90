@@ -1376,6 +1376,10 @@ c .... (credits to by Prof IJ Thompson)
       COMPLEX*16 F(N),FFC4
       REAL*8 P,Y,P1,P2,Q,X
       DATA X/.16666666666667E0/
+      IF(Y.LT.0.D0.OR.Y.GT.DFLOAT(N-1)) THEN
+        FFC4=dcmplx(0.D0,0.D0)
+        RETURN
+      ENDIF
       P=Y
       I=P
       IF(I.LE.0) GO TO 2
