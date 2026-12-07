@@ -6750,7 +6750,8 @@ c =====================================================================
      &               - conv * aimag(vcoup(i, i, ir)))
         do j = 1, nch
           if (i .ne. j) then
-            Vmat(i, j) = - conv * vcoup(i, j, ir)
+c           vcoup is stored (initial, final); the equation uses (final, initial).
+            Vmat(i, j) = - conv * vcoup(j, i, ir)
           endif
         enddo
       enddo
