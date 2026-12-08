@@ -751,27 +751,36 @@ c without h^2/(2m*b^2) factor
       use factorials
       implicit real*8 (a-h,o-z)
       real*8 big
+! Extend factorial tables once; solvers may request them concurrently.
+!$omp critical(factorial_table)
+      if (generated_through.lt.0) then
+        dlfac(0)=0.
+        fact(0)=1.
+        dlfac2(0)=0.
+        dlfac2(1)=0.
+        dl2fac(0)=0d0
+        generated_through=0
+      endif
+      if (n.gt.generated_through) then
       big=huge(big)
       logbig=log(big)
-      dlfac(0)=0.
-      fact(0)=1.
-      dlfac2(0)=0
-      dlfac2(1)=0
-      if (n.lt.1) return
-      do 1 i=1,n 
+      do i=generated_through+1,n
 	a=i
 	dlfac(i)=dlfac(i-1)+log(a)
 ! To avoid overflow
         if (dlfac(i).lt.logbig)then 
         fact(i)=exp(dlfac(i))
         endif
-1     if (i.ge.2) dlfac2(i)=dlfac2(i-2)+log(a)
+        if (i.ge.2) dlfac2(i)=dlfac2(i-2)+log(a)
+      enddo
 
-	dl2fac(0)=0.d0
-	do 2 i=1,n
+	do i=generated_through+1,n
 	a=2.d0*i+1.d0
-2	dl2fac(i)=dl2fac(i-1)+log(a)
-	continue
+        dl2fac(i)=dl2fac(i-1)+log(a)
+      enddo
+      generated_through=n
+      endif
+!$omp end critical(factorial_table)
 	return
 	end
 

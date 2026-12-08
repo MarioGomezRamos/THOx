@@ -3,7 +3,11 @@ c     Build & solve CDCC equations
       subroutine cdcc(iexgs,ncc)
 c *** ---------------------------------------------------
       use channels, only:jpiset,jpsets,jptset,tset,targdef !MGR
-      use nmrv, only: hort,rmort,vcoup,rvec
+      use nmrv, only: hort,rmort,vcoup,rvec,
+     &                nmrv_debug=>debug,nmrv_nopen=>nopen,
+     &                nmrv_nch=>nch,nmrv_nr=>nr,nmrv_h=>h,
+     &                nmrv_conv=>conv,
+     &                nmrv_rmin=>rmin,nmrv_cutr=>cutr
       use telp_mod, only: iftelp_val, rank_telp, sum_wU, sum_w,
      &            write_telp
       use xcdcc   , only: nex,jpch,exch,parch,iftrans,iftelp,
@@ -105,6 +109,10 @@ c ... Numerov specifications
       rmort =0
       nlag  =0; ns=1; solvertype=3
       read(kin,nml=numerov)
+      if (nopenmp.lt.1) then
+        write(*,*) 'Error: nopenmp must be at least one'
+        stop
+      endif
       if (maxmem.gt.0.5) memcheck=.true.
       iftelp_val = iftelp
       solver_type = solvertype  ! pass to HPRMAT module
@@ -540,23 +548,38 @@ c ***
        if (mem_J.gt.mem_percent) exit     
        enddo !ijt
       
+      nthread_mem=nopenmp
       if (mem_J.gt.mem_percent) then
-        nthread_mem=floor((maxmem-mem_percent)/(mem_J-mem_percent))
+        nthread_mem=max(1,floor((maxmem-mem_percent)/
+     &                          (mem_J-mem_percent)))
       endif
+      nthread_mem=min(nopenmp,nthread_mem)
       write(*,*) 'Number of threads to get max memory load', nthread_mem
       write(*,*) 'Number of threads given in input', nopenmp
-      write(*,*) 'Will use min.:',min(nopenmp,nthread_mem)
-      call omp_set_num_threads(min(nopenmp,nthread_mem))
+      write(*,*) 'Will use min.:',nthread_mem
+      call omp_set_num_threads(nthread_mem)
         dry_schcc=.false.
       endif !memcheck        
 
 
       
+      nmrv_debug=debug
+      nmrv_nch=0
+      nmrv_nopen=0
+      nmrv_nr=nrcc
+      nmrv_h=hcm
+      nmrv_conv=conv
+      nmrv_rmin=0d0
+      nmrv_cutr=-20d0
+c Shared wavefunction storage and debug output are not thread-local.
 !$omp parallel do private(ijt,partot,xsrj,xsinelj,jtot,nch,xsr,xsinel,l,
 !$omp&  rturn,einc,incvec,incch,ninc,inc,iex,jpiinfile,ijt_read,icc,
 !$omp&  ipar_read,mod_read,ich_read,inc_read,jp,jt,kcmf,jtarg,
-!$omp&  wfcdcc,par_read,ecmf,smat,factor,tid,mem_percent) 
+!$omp&  par_read,ecmf,smat,factor,tid,mem_percent)
 !$omp&  schedule(dynamic,2)
+!$omp&  copyin(nmrv_debug,nmrv_nch,nmrv_nopen,nmrv_nr,nmrv_h,nmrv_conv,
+!$omp&         nmrv_rmin,hort,rmort,nmrv_cutr)
+!$omp&  if(.not.cdccwf.and..not.debug)
       do ijt=1,njt
       tid=omp_get_thread_num()
       xsrj   =0      ! reaction  x-section
@@ -707,6 +730,7 @@ c ***
         
          
 c ... write channels quantum numbers in CDCC file
+!$omp critical(cdcc_output)
        write(85,315) icc,nch,jtot,partot
 315   format(2x,"# CC set:", i4, " Chans:",i4,
      &  " JTOT=",1f6.1, " Parity:",i2)
@@ -726,6 +750,7 @@ c ... write channels quantum numbers in CDCC file
          write(85,317) ich,iex,l,jp,jt,kcmf
 317    format(2x,3i3,2f5.1,2f8.4)
        enddo ! ich
+!$omp end critical(cdcc_output)
 
 ! To store full CDCC wf (11/11/22)
 
@@ -742,6 +767,7 @@ c ... write channels quantum numbers in CDCC file
       !write S matrices to file
       if (partot.eq. 1) par_read="+"
       if (partot.eq. -1) par_read="-"
+!$omp critical(cdcc_output)
       do inc=1,nch
          do ich=1,nch
             if (abs(smats(icc,inc,ich)).gt.1e-15) then
@@ -751,6 +777,7 @@ c ... write channels quantum numbers in CDCC file
             endif
          enddo
       enddo 
+!$omp end critical(cdcc_output)
 
       endif ! skip calculation if read    
 c ... Compute integrated cross sections without target spin
@@ -786,9 +813,11 @@ c ... Compute integrated cross sections without target spin
 c       write(157,'(1x,1f6.1,a1,2x,3f12.6)') jtot, parity(partot+2),
 c     &    xsrj-xsinelj,xsrj,xsinelj
        if (.not. jptset(icc)%interp) then
-         write(156,'(1x,1f6.1,2x,3g14.5)') jtot, 
+!$omp critical(cdcc_output)
+         write(156,'(1x,1f6.1,2x,3g14.5)') jtot,
      &      xsrj-xsinelj,xsrj,xsinelj
          call flush(156)
+!$omp end critical(cdcc_output)
        endif
 
        call flush(6) 
@@ -797,9 +826,8 @@ c     &    xsrj-xsinelj,xsrj,xsinelj
       lpmax=0
       jpmax=0.0d0
       istatemax=0
-      write(*,*) 'icc',icc
       
-      do jcc=1,icc
+      do jcc=1,ncc
       nch=jptset(jcc)%nchan
       if (nch.eq.0) cycle
       lpmax=max(lpmax,maxval(jptset(jcc)%l(1:nch)))
@@ -818,7 +846,7 @@ c     &    xsrj-xsinelj,xsrj,xsinelj
       endif
       
       xs_ch=0.0d0
-      do jcc=1,icc
+      do jcc=1,ncc
          nch = nint(jptset(jcc)%nchan)
          if (nch.eq.0) cycle
         do ich=1,nch
@@ -963,7 +991,7 @@ c c *** -----------------------------------------------------
       use nmrv,      only: vcoup, ech,ql,hort,cutr, rvec
       use constants, only: hc,amu
       use sistema
-      use globals  , only: verb,debug
+      use globals  , only: verb
       use trace    , only: cdccwf
       use writecdccwf ! added by JLei for IAV input
 !      use memory   , only: tcc
@@ -974,7 +1002,7 @@ c c *** -----------------------------------------------------
       real*8:: rmass,factor,rstart
 !!!!!!!!!! TEST: delete me when I work 
       real*8 vcoul,rc
-      logical:: test=.false., info=.true.
+      logical:: test=.false., info=.true.,debug
       real*8 ::v0,r0,a0,w0,ri,ai,a13,vaux,waux,ws,r
       real*8 ::ti,tf
       logical :: incvec(nch)
@@ -1092,10 +1120,10 @@ c *** Calculate coupling matrix for CC set
       use channels,  only: jptset
       use nmrv,      only: vcoup
       use sistema
-      use globals,   only: verb, debug,nfacmax
+      use globals,   only: verb,nfacmax
       use memory
       implicit none
-      logical   fail3
+      logical   fail3,debug
       integer   ir,nchans,nch,ni,nf,lam,icc,inc,ix,idti,idtf,ic,k !MGR
       real*8::  jtot,jpi,jpf,lri,lrf,lamr,ri,coef,jti,jtf,jlpi,jlpf!MGR
       integer:: partot,pari,parf,idi,idf
@@ -1258,10 +1286,10 @@ c *** Calculate coupling matrix for CC set (target excitation)
       use channels,  only: jptset,tset
       use nmrv,      only: vcoup
       use sistema
-      use globals,   only: verb, debug,nfacmax
+      use globals,   only: verb,nfacmax
       use memory
       implicit none
-      logical   fail3
+      logical   fail3,debug
       integer   ir,nchans,nch,ni,nf,icc,inc,ix,idti,idtf,ihpr,ic,k !MGR
       real*8::  jtot,jpi,jpf,lri,lrf,lamr,lamp,ri,coef,jti,jtf,jlpi,jlpf!MGR
       real*8::  qr,pi
@@ -1892,10 +1920,10 @@ c *** Calculate coupling matrix for CC set
       use channels,  only: jptset
       use nmrv,      only: vcoup,uscratch,nr
       use sistema
-      use globals,   only: verb, debug,nfacmax
+      use globals,   only: verb,nfacmax
       use memory
       implicit none
-      logical   fail3
+      logical   fail3,debug
       integer   ir,nchans,nch,ni,nf,lam,icc,inc,ix,idti,idtf,ic,k !MGR
       real*8::  jtot,jpi,jpf,lri,lrf,lamr,ri,jti,jtf,jlpi,jlpf!MGR
       real*8 coef(nch,nch,0:lamax)
@@ -2078,10 +2106,10 @@ c *** Calculate coupling matrix for CC set (target excitation)
       use channels,  only: jptset,tset
       use nmrv,      only: uscratch
       use sistema
-      use globals,   only: verb, debug,nfacmax
+      use globals,   only: verb,nfacmax
       use memory
       implicit none
-      logical   fail3
+      logical   fail3,debug
       integer   ir,nchans,nch,ni,nf,icc,inc,ix,idti,idtf,ihpr,ic,k !MGR
       real*8::  jtot,jpi,jpf,lri,lrf,lamr,lamp,ri,jti,jtf,jlpi,jlpf!MGR
       real*8::  coef(nch,nch,nlambhipr,2)
