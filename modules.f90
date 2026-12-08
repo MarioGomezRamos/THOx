@@ -340,6 +340,7 @@ c--------------------------------------------------------------------------Added
         real*8:: dl2fac(0:20500)
         real*8:: dlfac2(0:20500)
         real*8:: FACT(0:20500)
+        integer:: generated_through=-1
       end module factorials
 
 c from DCE

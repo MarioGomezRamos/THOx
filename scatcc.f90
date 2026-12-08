@@ -11,12 +11,19 @@
       real*8 :: hort     ! step for orhogonalization
       real*8 :: rmort    ! max radius for orhogonalization
       real*8 :: cutr=-20 ! cutoff
+!$omp threadprivate(debug,nch,nopen,nr,h,conv,rmin,hort,rmort,cutr)
       real*8, allocatable :: rvec(:)
+!$omp threadprivate(rvec)
       complex*16,allocatable,target :: vcoup(:,:,:)   ! coupling matrix formfactors
+!$omp threadprivate(vcoup)
       real*8,allocatable       :: ech(:)   ! channel energies
+!$omp threadprivate(ech)
       real*8,allocatable       :: kch(:)   ! channel wave-numbers      
+!$omp threadprivate(kch)
       complex*16,allocatable,target:: y(:,:,:) !
+!$omp threadprivate(y)
       integer,allocatable      :: ql(:)    ! l-values for channels
+!$omp threadprivate(ql)
       end module 
 
       module telp_mod
@@ -38,6 +45,7 @@
         complex*16 :: telp_num
 
         if (iftelp_val .and. rank_telp.eq.0) then
+!$omp critical(telp_accumulation)
           do ir=1,nr
             telp_num = (0d0,0d0)
             do n=1,nch
@@ -49,6 +57,7 @@
             sum_w(ir)  = sum_w(ir)
      &                 + (2d0*jtot+1d0)*abs(wf(inc,ir))**2
           enddo
+!$omp end critical(telp_accumulation)
         endif
       end subroutine accumulate_telp
 
@@ -613,8 +622,10 @@ c
 !      print 101, "Eigen:",(n,evec(n),abs(evec(n)),eph(n),n = 1, nopen)
 101   format(/A, 10(/"d(", I1, ") = ", F10.6, SP, F10.6, SS, " I", 
      & "|d|=",f10.6, " Phas=",f10.6))
+!$omp critical(unit46)
       written(46)=.true.
       write(46,'(1f8.4,50f12.6)') ecm,(eph(n)*180./pi,n = 1, nchan)
+!$omp end critical(unit46)
       endif
 !      deallocate(saux,umat,evec)
 c Sort eigenphases
@@ -1039,6 +1050,7 @@ c Re-orthogonalize solution vectors
        call cpu_time(ti)
        call qrfac(yp,y,nch,ip,irmin,nr)      ! QR factorization
        call cpu_time(tf)
+!$omp atomic update
        torto=torto+tf-ti
 
       if (debug) then
@@ -1163,6 +1175,7 @@ c Adjacent points
 !      call matching2(ecm,z12,nch,ql,lmax,inc,rmatch,y,wf,phase,smat,info) ! LAPACK 
 
        call cpu_time(finish)
+!$omp atomic update
        tmatch=tmatch+finish-start
       if (debug) write(klog,'(2f10.3,3x,10g14.6)') ecm,z12,ql(1),
      &  (phase(ich),ich=1,nch) 
@@ -1422,6 +1435,7 @@ c Re-orthogonalize solution vectors
 
 
        call cpu_time(tf)
+!$omp atomic update
        torto=torto+tf-ti
 
       if (debug) then
@@ -1532,6 +1546,7 @@ c
       call matching3(ecm,z12,nch,ql,lmax,inc,nr,y,wf,phase,smat,info) ! gauss5 + 2 points
 
        call cpu_time(finish)
+!$omp atomic update
        tmatch=tmatch+finish-start
 
       if (debug) write(klog,'(2f10.3,3x,10g14.6)') ecm,z12,ql(1),
@@ -1731,6 +1746,7 @@ c diagonal part of potential matrix
  
 
       call cpu_time(tf)
+!$omp atomic update
       tcsh=tcsh+(tf-ti)
       return
 
@@ -1795,6 +1811,7 @@ c ----------------------------------------
       zm=-matmul(gmat,ym)
 
       call cpu_time(tf)
+!$omp atomic update
       tzfun=tzfun+(tf-ti)
       return
       end
@@ -1862,6 +1879,7 @@ c ----------------------------------------
       enddo
       endif
       call cpu_time(tf)
+!$omp atomic update
       tzfun=tzfun+(tf-ti)
       return
       end
@@ -2478,6 +2496,7 @@ c check orthogonality
       endif
 
        call cpu_time(tf)
+!$omp atomic update
        torto=torto+tf-ti
 
       endif !orto
@@ -2520,6 +2539,7 @@ c
      &     info,eph) ! gauss5 + 2 points; eigenphase calculation
 
        call cpu_time(finish)
+!$omp atomic update
        tmatch=tmatch+finish-start
 
       if (debug) write(klog,'(2f10.3,3x,10g14.6)') ecm,z12,ql(1),
@@ -2653,9 +2673,9 @@ c ----------------------------------------------- --------------
      & rmatch,y,wf,phase,smat,show)
       use nmrv, only: nr,mu,ech,h,conv
       use constants, only : e2,pi
-      use globals, only: verb,debug
+      use globals, only: verb
       implicit none
-      logical :: sing,show
+      logical :: sing,show,debug
       integer ich,is,inc,ir,klog
       integer nch,ql(nch),l,linc,lmax,ifail,ie,nmatch
 
@@ -3062,11 +3082,11 @@ c ----------------------------------------------- --------------
      & n1,y,wf,phase,smat,show)
       use nmrv, only: nr,mu,ech,h,conv,rvec,nopen
       use constants, only : e2,pi
-      use globals, only: verb,debug
+      use globals, only: verb
       use trace , only: cdccwf
       use xcdcc, only : wfcdcc
       implicit none
-      logical :: sing,show
+      logical :: sing,show,debug
       integer ich,is,inc,ir,klog,nd,n1,n2
       integer nch,ql(nch),l,linc,lmax,ifail,ie
       integer m1 ! coufg
@@ -3309,11 +3329,11 @@ c ----------------------------------------------- --------------
      & n1,y,wf,phref,smati,show,eph)
       use nmrv, only: nr,mu,ech,h,conv,rvec
       use constants, only : e2,pi
-      use globals, only: verb,debug,written
+      use globals, only: verb,written
       use trace , only: cdccwf
       use scattering, only: ifcont
       implicit none
-      logical :: sing,show,ifop(nch)
+      logical :: sing,show,ifop(nch),debug
       integer ich,is,inc,iref,ir,klog,nd,n1,n2,iop,nopen
       integer nch,ql(nch),l,linc,lmax,ifail,ie
 c     --------------------------------------------------------------
@@ -3577,8 +3597,10 @@ c
 101   format(/A, 10(/"d(", I1, ") = ", F10.6, SP, F10.6, SS, " I", 
      & "|d|=",f10.6, " Phas=",f10.6))
      
+!$omp critical(unit46)
       written(46)=.true.
       write(46,'(1f8.4,50f12.6)') ecm,(eph(n)*180./pi,n = 1, nch)
+!$omp end critical(unit46)
       endif
 
 
@@ -3601,9 +3623,9 @@ c ----------------------------------------------- --------------
      & n1,y,wf,phase,smat,show,eph)
       use nmrv, only: nr,mu,ech,h,conv,rvec
       use constants, only : e2,pi
-      use globals, only: verb,debug
+      use globals, only: verb
       implicit none
-      logical :: sing,show,ifop(nch)
+      logical :: sing,show,ifop(nch),debug
       integer ich,is,inc,iref,ir,klog,nd,n1,n2,iop
       integer nch,ql(nch),l,linc,lmax,ifail,ie,nopen
 c     --------------------------------------------------------------
@@ -3861,9 +3883,9 @@ c ----------------------------------------------- --------------
       subroutine match_real(ecm,z12,nch,nop,ql,lmax,inc,n1,y,wf,show)
       use nmrv, only: nr,mu,ech,h,conv,rvec
       use constants, only : e2,pi
-      use globals, only: verb,debug
+      use globals, only: verb
       implicit none
-      logical :: sing,show
+      logical :: sing,show,debug
       integer ich,icl,is,inc,ir,klog,nd,n1,n2
       integer nch,nop,ql(nch),l,linc,lmax,ifail,ie
       integer ncl,iop,sgn,i,j
@@ -4680,6 +4702,7 @@ c Re-orthogonalize solution vectors
        call cpu_time(ti)
        call qrfac(yp,y,nch,ip,irmin,nr)      ! QR factorization
        call cpu_time(tf)
+!$omp atomic update
        torto=torto+tf-ti
 
       if (debug) then
@@ -4808,6 +4831,7 @@ c Using two adjacent points
       enddo
 
       call cpu_time(finish)
+!$omp atomic update
       tmatch=tmatch+finish-start
       if (debug) write(klog,'(2f10.3,3x,10g14.6)') ecm,z12,ql(1),
      &  (phase(ich),ich=1,nch) 
@@ -5126,6 +5150,7 @@ c Re-orthogonalize solution vectors ....................................
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!      
 
        call cpu_time(tf)
+!$omp atomic update
        torto=torto+tf-ti
 
       endif !orto
@@ -5170,6 +5195,7 @@ c
       endif
       enddo
        call cpu_time(finish)
+!$omp atomic update
        tmatch=tmatch+finish-start
 
       if (debug) write(klog,'(2f10.3,3x,10g14.6)') ecm,z12,ql(1),
@@ -5444,6 +5470,7 @@ c Re-orthogonalize solution vectors
 
 
        call cpu_time(tf)
+!$omp atomic update
        torto=torto+tf-ti
 
       if (debug) then
@@ -5555,6 +5582,7 @@ c
       endif
       enddo
        call cpu_time(finish)
+!$omp atomic update
        tmatch=tmatch+finish-start
 
       call flush(6)
@@ -5743,8 +5771,10 @@ c
       print 101, "Eigen:",(n,evec(n),abs(evec(n)),eph(n),n = 1, nopen)
 101   format(/A, 10(/"d(", I1, ") = ", F10.6, SP, F10.6, SS, " I", 
      & "|d|=",f10.6, " Phas=",f10.6))
+!$omp critical(unit46)
       written(46)=.true.
       write(46,'(1f8.4,50f12.6)') ecm,(eph(n)*180./pi,n = 1, nch)
+!$omp end critical(unit46)
       endif
           
      
@@ -5906,8 +5936,10 @@ c
       print 101, "Eigen:",(n,evec(n),abs(evec(n)),eph(n),n = 1, nopen)
 101   format(/A, 10(/"d(", I1, ") = ", F10.6, SP, F10.6, SS, " I",
      & "|d|=",f10.6, " Phas=",f10.6))
+!$omp critical(unit46)
       written(46)=.true.
       write(46,'(1f8.4,50f12.6)') ecm,(eph(n)*180./pi,n = 1, nch)
+!$omp end critical(unit46)
       endif
 
 
@@ -6698,8 +6730,10 @@ c =====================================================================
             eph(ich) = 0.5d0 * aimag(log(evec(ich)))
           endif
         enddo
+!$omp critical(unit46)
         written(46) = .true.
         write(46,'(1f8.4,50f12.6)') ecm, (eph(n)*180d0/pi, n=1,nopen)
+!$omp end critical(unit46)
       endif
 
 500   format(10x,"Chan. #",i3,5x,
@@ -7305,6 +7339,7 @@ c Re-orthogonalize solution vectors ....................................
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!      
 
        call cpu_time(tf)
+!$omp atomic update
        torto=torto+tf-ti
 
       endif !orto
@@ -7347,6 +7382,7 @@ c
             smats(icc,inc,1:nch)=smat(1:nch) 
       enddo
        call cpu_time(finish)
+!$omp atomic update
        tmatch=tmatch+finish-start
 
       if (debug) write(klog,'(2f10.3,3x,10g14.6)') ecm,z12,ql(1),
@@ -7956,6 +7992,7 @@ c Re-orthogonalize solution vectors ....................................
       endif
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
        call cpu_time(tf)
+!$omp atomic update
        torto=torto+tf-ti
 
       endif !orto
@@ -8001,6 +8038,7 @@ c
             smats(icc,inc,1:nch)=smat(1:nch) 
       enddo
        call cpu_time(finish)
+!$omp atomic update
        tmatch=tmatch+finish-start
 
       if (debug) write(klog,'(2f10.3,3x,10g14.6)') ecm,z12,ql(1),
@@ -12512,6 +12550,7 @@ c Re-orthogonalize solution vectors
       enddo
 
        call cpu_time(tf)
+!$omp atomic update
        torto=torto+tf-ti
 
       if (debug) then
@@ -12623,6 +12662,7 @@ c
       endif
       enddo
        call cpu_time(finish)
+!$omp atomic update
        tmatch=tmatch+finish-start
 
       call flush(6)

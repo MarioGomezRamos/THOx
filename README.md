@@ -200,7 +200,7 @@ Core+valence central and deformed (coupling) potentials:
 - rextrap: if rextrap>rmax, coupling potentials will be extrapolated for rmax < R < rextrap assuming a Coulomb formfactor
 - rvecin, drvec, hin
 
-### NUMEROV namelist: hcm, rmaxcc, hort, method, jtmin, jtmax, skip, nlag, ns, solvertype
+### NUMEROV namelist: hcm, rmaxcc, hort, method, jtmin, jtmax, skip, nlag, ns, solvertype, nopenmp
   - skip (T/F): if true, skips this section
   - method: method of solution of the CC equations. Available options are:
     * 0= PC-numerov,
@@ -214,6 +214,7 @@ Core+valence central and deformed (coupling) potentials:
    - jtmin, jtmax: min, max total angular momentum for solving the CC equations
    - hort: if nonzero, uses a stabilization procedure of the CC equations (see long text description)
    - telpflag (T/F): if true, computes the Trivial Equivalent Local Potential (TELP) from the coupled-channels wavefunctions. The code performs a two-pass calculation, accumulates the TELP, and writes it to 'telp_pot.dat'.
+   - nopenmp: number of OpenMP threads used for the J/pi coupled-channel loop (default: the OpenMP runtime's maximum).
 
 #### R-matrix parameters (for method=5,6):
 **Note:** For method=6 (HPRMAT), run `./setup.sh` before compiling to configure dependencies.
