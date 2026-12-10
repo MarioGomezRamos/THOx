@@ -100,7 +100,7 @@
 !MGR---------------------------------------------------------------------
       real*8,allocatable :: xs3body(:,:,:), energ3(:)
 ! AMM July 19
-      real*8,allocatable :: xs3body_phi(:,:,:,:), energ4(:,:,:,:)
+      real*8,allocatable :: xs3body_phi(:,:,:,:)
 
       real*8 :: sti !lscoup
       integer ::itphik,ipk
@@ -109,11 +109,14 @@
       real*8 :: al,au,da,dar,alpha,alphad
       integer :: ios
       real*8 :: ecmax,ecmin,evmax,evmin
+      real*8 :: tsl,tsu,dts,rescale
+      integer :: nts,mrescale,itsl,itsu,its
 !------------------------------------------------------------------------
 ! ------------------------------------------------------------------------------
       namelist /framework/ sys,idet ! ,atarget not needed
       namelist /gridener/ Enlow,Enup,dEn
       namelist /gridthetac/ tcl,tcu,dtc,ecmax,ecmin !used to cut in thetac
+      namelist /gridscattheta/ tsl,tsu,dts  !MGR scattering angle grid
       namelist /gridthetaint/ al,au,da
       namelist /gridthetav/ tvl,tvu,dtv,evmax,evmin !used to cut in thetav
       namelist /gridphi/ phil,phiu,dphi
@@ -209,15 +212,10 @@
      &  Ecmi, kcmi
       endif
 
-      ebind=energ(1,1) ! exch(1)          
-!      Kcm=sqrt(2.d0*mupt*ecm)/hc        
+      ebind=energ(1,1) ! exch(1)                 
       Ethr=Ecmi+ebind
       Kthr=sqrt(2.d0*mupt*Ethr)/hc
 
-!      write(99,*) 'Ethr=',Ethr, ' Kthr=',Kthr
-!      write(99,'(a,1f8.3,a,3f10.5)')'Elab=',elab,
-!     & ' mp,mc,mv=',mp/amu,mc/amu,mv/amu
-!      write(99,*)'Ecmi=',Ecmi, "Kcm=",kcmi, 'Ethr=',Ethr
 
 
 ! *** Assign global index to states of all j/pi sets iPS=iPS(iset,n)
@@ -574,20 +572,20 @@
 !      open(99,file='thox.log')
       
       read(kin,nml=framework)
-      write(77,'(a)') sys
-      write(77,316) mt/amu,zt,elab/(ac+av)
-      write(77,316) ac,zc
-      write(77,316) av,abs(ebind)
-      write(77,316) elab
-      write(77,*) idet
+      write(88,'(a)') sys
+      write(88,316) mt/amu,zt,elab/(ac+av)
+      write(88,316) ac,zc
+      write(88,316) av,abs(ebind)
+      write(88,316) elab
+      write(88,*) idet
       
       if (phixs) then
-      write(777,'(a)') sys
-      write(777,316) mt/amu,zt,elab/(ac+av)
-      write(777,316) ac,zc
-      write(777,316) av,abs(ebind)
-      write(777,316) elab
-      write(777,*) idet
+      write(788,'(a)') sys
+      write(788,316) mt/amu,zt,elab/(ac+av)
+      write(788,316) ac,zc
+      write(788,316) av,abs(ebind)
+      write(788,316) elab
+      write(788,*) idet
       end if      
       
 !---------------------------------------------------------------
@@ -626,6 +624,12 @@
       ecmin=-1.d0
       evmax=-1.d0
       evmin=-1.d0
+      tsl=-1d0
+      tsu=181d0
+      dts=0d0
+      mrescale=1
+      itsl=1
+      itsu=0
       read(kin,nml=gridener)   !For alpha and beta this is the internal energy
       read(kin,nml=gridthetac,iostat=ios) !For alpha and beta this will be used for the cuts
       
@@ -643,6 +647,15 @@
          read(kin,nml=gridener)
       endif
       
+
+      read(kin,nml=gridscattheta,iostat=ios) !For alpha and beta this will try to override the scattering angle grid in fort.37
+      
+      if (ios /= 0) then 
+         write(*,*)' Namelist gridscattheta not present'
+         rewind(kin)
+         read(kin,nml=gridener)
+      endif
+
       read(kin,nml=gridthetaint) !For alpha and beta this is the internal angle
       read(kin,nml=gridphi)    !For alpha and beta this will be phiq (the v-C phi)
       read(kin,nml=polarization,iostat=ios)
@@ -652,26 +665,15 @@
       
       if (sum(abs(polar)).lt.1e-2) polar(:)=1
 
-      write(*,*)'Gridthetac not used, theta grid used instead'
+      if (abs(dts).lt.1e-4) then
+      write(*,*)'Gridscattheta not used, theta grid from file used      & 
+     & instead'
+      endif
 !*     ---------------------------------------------------------------
       iten=nint((Enup-Enlow)/dEn)+1
       dEn=(Enup-Enlow)/(iten-1)
-!*     ---------------------------------------------------------------
-!*     particle with specified energy defines phi=0 degrees
-!*     ---------------------------------------------------------------
-!      idet=1!MGR
-!      if(idet.eq.1) then
       cospc=1.d0
       sinpc=0.d0
-!      else
-!      cospv=1.d0
-!      sinpv=0.d0
-!      endif
-!*     ---------------------------------------------------------------           
-!      itc=nint((tsu-tsl)/dts)+1
-!     dts=(tsu-tsl)/(itc-1)
-!      dtsr=dts*degrad
-!*     ---------------------------------------------------------------           
       itv=nint((au-al)/da)+1
       da=(au-al)/(itv-1)
       dar=da*degrad
@@ -681,16 +683,42 @@
       dphi=(phiu-phil)/(itphi-1)
       dphir=dphi*degrad
 !*     ---------------------------------------------------------------
-      write(77,307) nth,dth*degrad,thmin,thmin+(nth-1)*dth,dth
-      write(77,307) itv,dar,al,au,da
-      write(77,307) iten,dEn,Enlow,Enup
-      write(77,307) itphi,dphir,phil,phiu,dphi
+!     reshape scattering mesh
+      nts=nth
+      if (tsl.gt. thmin) then
+         itsl=nint((tsl-thmin)/dth)+1
+         tsl=thmin+(itsl-1)*dth
+      else
+            tsl=thmin
+      endif
+
+      if (tsu.lt.thmin+(nth-1)*dth) then
+            itsu=nint((tsu-thmin)/dth)+1
+            tsu=thmin+(itsu-1)*dth
+      else
+            tsu=thmin+(nth-1)*dth
+      endif
+      if (dts.gt.0d0) then
+         rescale=dts/dth
+         mrescale=nint(rescale)
+         if (abs(rescale-mrescale).lt.1e-4) then
+         nts=nint((tsu-tsl)/dth/mrescale)+1 
+         else
+         write(*,*) 'Given step', dts, 'is not multiple of file step',   &
+     &   dth,' Ignoring dts', mrescale, rescale
+         endif
+         
+      endif
+      write(88,307) nts,dth*degrad*mrescale,tsl,tsu,dth*mrescale
+      write(88,307) itv,dar,al,au,da
+      write(88,307) iten,dEn,Enlow,Enup
+      write(88,307) itphi,dphir,phil,phiu,dphi
       
       if (phixs) then
-      write(777,307) nth,dth*degrad,thmin,thmin+(nth-1)*dth,dth
-      write(777,307) itv,dar,al,au,da
-      write(777,307) iten,dEn,Enlow,Enup
-      write(777,307) itphim,dphir,phil,phil+(itphim-1)*dphi,dphi
+      write(788,307) nts,dth*degrad*mrescale,tsl,tsu,dth*mrescale
+      write(788,307) itv,dar,al,au,da
+      write(788,307) iten,dEn,Enlow,Enup
+      write(788,307) itphim,dphir,phil,phil+(itphim-1)*dphi,dphi
       end if
       
 !*     ---------------------------------------------------------------
@@ -832,7 +860,6 @@
       write(0,*) '- Triple diff xsections need ',                       &
      &           nth*itv*iten*lr8/1e6,'MB' !MGR  
       allocate(xs3body(iten,itv,nth),energ3(iten))
-!      allocate(energ4(itphim*itc*itv*iten))
 
       xs3body=0d0
 !AMM 
@@ -842,7 +869,6 @@
        write(0,*) '- Triple diff xsections WITHOUT phi int. need ',     &
      &           nth*itv*iten*itphim*lr8/1e6,'MB' !AMM
       allocate(xs3body_phi(iten,itv,nth,itphim))
-      allocate(energ4(iten,itv,nth,itphim))
       xs3body_phi=0.0
       end if
       
@@ -869,6 +895,11 @@
 !      do 10 ii=1,itc
 !      tcd=tcl+(ii-1)*dtc
 !      tc=tcd*degrad
+!Check if it is in limits and in grid
+      if (itsl.ne.0 .and. ith.lt.itsl) cycle
+      if (itsu.ne.0 .and. ith.gt.itsu) cycle
+      if (mrescale.ne.1 .and. (mod(ith-itsl,mrescale).ne.0)) cycle
+!
       th = (thmin + dth*(ith-1))*degrad
       tcd=th
       costc=cos(th)
@@ -924,9 +955,6 @@
 
 
 
-!     loop over azimuth for big K
-!      do 40 ipk=1,itphik
-!      phik=(phil+(ipk-1)*dphi)*degrad  
       phik=0d0
 !*     -----------------------------------------------------------------
 !*     construct remaining vectors
@@ -995,17 +1023,14 @@
          goto 500
       endif
 
-!      eKb=kcmi**2/(2.d0*mupt)*hc**2+ebind-excore-En
-!      eks=En
-!     write(99,'(5i3,20g14.5)') iv,ii,ien,ip,iroot,ekb,eks,bkp(1:3)
+
       phbin(:)=1
 !*     -----------------------------------------------------------------
 !*     increment maximum relative energy 
 !*     -----------------------------------------------------------------
       if(eks.gt.erelmax) erelmax=eks
 
-!      if (wrt)
-!     & write(99,'(5i3,20g12.5)') iv,ic,ien,ip,iroot,ekb,eks,bkp(1:3)
+
       tmatsq=0; tmatsq2=0
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
       if ((eks.gt.emax).or.(eks.lt.emin)) goto 500  ! NEEDS CHECKING (AMM)
@@ -1018,39 +1043,14 @@
 !*     compute polar angles (th,ph) of cm wave vector
 !*     -----------------------------------------------------------------
       ybo=m(bkp)
-!      xb=min(1d0,bkp(3)/ybo)
-!      xb=max(-1d0,xb)
-!      xb=acos(xb)
-!      xbd=xb/degrad
       yb=abs(ybo-Kthr)
       if(abs(bkp(1)).lt.1.d-6.and.abs(bkp(2)).lt.1.d-6) then
       phKb=0.d0
       else 
       phKb=atan2(bkp(2),bkp(1))
       endif
-!      xbd=tcd
-!      xb=tc
-!      phKb=0d0
       if(wrt)                                                           &
      & write(99,'(4i3," phikb,xbd=",20g12.5)') iv,ii,ien,ip,phKb,xbd  
-!     -----------------------------------------------------------------
-!     pick out nearest angles indices in array for interpolations
-!     -----------------------------------------------------------------
-!      xyt(:,:)=0
-!      iang=nint((xbd-thmin)/dth)+1
-!      if (wrt) write(99,*)'thmin,thinc=',thmin,dth
-!      iang=int((xbd-thmin)/dth)+1 ! CHECK
-!      nial=max0(iang-2,1);  
-!      if (wrt)write(99,*) 'iang,nial=',iang,nial
-!      niag=min0(nial+5,nth)
-!      nial=niag-5
-!      do iang=1,6
-!      xyt(1,iang)=angsr(nial+iang-1)
-!c v26
-!      xtab(iang)=angsr(nial+iang-1)
-!      enddo
-!      if (wrt)write(99,*) 'iang,nial,niag,angsr=',iang,nial,niag
-!      if (wrt)write(99,*)'angrs=',angsr(1),angsr(nth),angsr(nial+iang-1)
       
 !     -----------------------------------------------------------------
 !     compute polar angles (theta,phi) of relative wave vector
@@ -1082,10 +1082,7 @@
        else
        aleg=plmrec(ilval,inu-ilval-1,co,co2,si,si2)
        endif
-!      ylm(ilval,inu)=ylmc2(ilval,inu-ilval-1)*phas*aleg
       ylm(ilval,inu)=cplm(ilval,inu)*phas*aleg
-!     write(99,'(6i3,20g12.5)') iv,ii,ien,ip,ilval,inu,
-!     & ylmc2(ilval,inu-ilval-1),cplm(ilval,inu)
       enddo
       enddo
       fxyc(:)=0; fxytab=0
@@ -1147,28 +1144,9 @@
 
 !c *** PS's .......................................................
       if ((jpiset(iset)%nho).gt.0) then 
-!      ier=nint((eks-emin)/dec)+1
-!      niel=max0(ier-2,1)
-!      nieg=min0(niel+5,ncont)
-!      niel=nieg-5
-!      if (wrt) write(99,*)'eks=',eks, 'ier=',ier,'niel=',niel
 
-!      maxtab=-10d0
-!      imax=0
-!      jmax=0
-!      do ier=1,6
-!      iecv=niel+ier-1 
-!      ecv=emin+(iecv-1)*dec 
-!      xyt(ier)=emin+(iecv-1)*dec 
-!c v26
-!      ytab(ier)=emin+(iecv-1)*dec
-!      if (wrt) write(99,*)'ier,ecv=',ier,ecv
        ecmf=ecmi-abs(ebind)-ecv-excore
-!      if (excore.gt.0) stop' excore!'
-!      if (ecmf.lt.0) then
-!          write(*,*) 'Ecm=',Ecmf,'Ecv=',Ecv; stop
-!      endif
-!      if (ecmf.lt.1e-4) ecmf=1e-4
+
        Kcmf_cont=sqrt(2.d0*mupt*ecmf)/hc     
 !c1      f2t=-2.*pi*hc**2/mupt*sqrt(Kcmi/Kcmf) ! conversion factor f(theta) -> T-mat
 !c1 ------------------------------------
@@ -1179,12 +1157,7 @@
       if (energ(iset,n).gt.Ethr) cycle ! closed channels
       iex=ips(iset,n)
 ! famps0() already transformed to T-matrix
-!      sumps=sumps+fv(n)*f2t*famps0(iex,nial+ith,iii)
 
-!       ecmf=ecmi-abs(ebind)-energ(iset,n)
-!       Kcmf=sqrt(2.d0*mupt*ecmf)/hc  
-!       raux=sqrt(kcmf/kcmf_cont)
-!       sumps=sumps+fv(n)*raux*famps0(iex,nial+ith,iii)
       sumps=sumps+fv(n)*famps0(iex,ith,iii)
 
 
@@ -1193,56 +1166,22 @@
 
       enddo !  n (PS's)
       tmat(iset,inc,iii)=sumps !For PS get the t matrix directly without interpolating
-!      if (abs(sumps).gt. maxtab) then
-!        maxtab=abs(sumps)
-!        imax=ith+1
-!        jmax=ier
-!      endif
-!      fxyc(ier)=sumps
-!c v26
-!      fxytab(ier)=sumps
-!      if (wrt) write(99,*)'ith,ier,fxy=',ith,ier,sumps
-!      enddo !  ith (theta)
-!      enddo ! ier
-!c v26
-!      tmat(iset,inc,iii)=f2c(xb,eks,xyt,fxytab,6,6,nord,6,6)
-!       tmat(iset,inc,iii)=f2c(xb,eks,xyt,fxyc,6,6,nord,10,maxne)
-!      tmat(iset,inc,iii)=fint2dd(xtab,ytab,fxytab,xb,eks,6,6,6)
-!      tmat(iset,inc,iii)=fint2d(xtab,ytab,fxytab,xb,eks,6,6,nord,6)
 
-!             ijcmsec=fint2db2(ecmb,thcm,xsecmb,iecm,jthcm,necm+1,
-!     +       nthcm+1,1.0d0)
-!       tmat(iset,inc,iii)=fint2db_jin(xtab,ytab,fxytab,xb,eks,6,6,1.0d0)
      
 
       if (wrt) then
           write(99,*)'iii=',iii,'xb,yb=',xb,eks
-!          write(99,'("xyt(1,:)=",20g12.5)') (xyt(1,ith),ith=1,6)
-!          write(99,'("xyt(2,:)=",20g12.5)') (xyt(2,ier),ier=1,6)
-!          write(99,'("fxyc=",20g12.5)') (fxyc(1:,ier),ier=1,6)
           write(99,*)' -> tmat=',tmat(iset,inc,iii)
       endif
       
-!      if (abs(tmat(iset,inc,iii)).gt.maxtab) then
-!       tmat(iset,inc,iii)=fxyc(jmax)
-!      endif
 
       ELSE 
 !c *** BINs  .......................................................................
       ibin=0
       if (kinset(iset)) then 
-!      if (abs(wkfac(iset)).lt.1e-6) 
-!     &    write(99,*)'iset,wkfac=',iset,wkfac(iset)
-!       if (eks < binset(iset)%emin-5) cycle
-!      if (eks > binset(iset)%emax+5) cycle
-!      if (mkp < binset(iset)%klow(1))   cycle
-!      if (mkp > binset(iset)%kup(nex)) cycle
+
 
       do n=1,nex
-!      ki=binset(iset)%klow(n)
-!      kf=binset(iset)%kup(n)
-!      dk=kf-ki
-!      nk=binset(iset)%nk(n)
       ecmf=ecmi-abs(ebind)-energ(iset,n)
       if(wrt) write(99,'(a,i3,6f12.6)')'n,k,bindk=',                    &
      & n,binset(iset)%khat(n),wkfac(iset) !phbin(iset)/sqrt(dk)
@@ -1253,37 +1192,22 @@
       Kcmf=sqrt(2.d0*mupt*ecmf)/hc     
 !c1      f2t=-2.*pi*hc**2/mupt*sqrt(Kcmi/Kcmf) ! conversion factor f(theta) -> T-mat
       xyt(n)=abs(Kcmf-Kthr)
-!      call flush(99)
-!      do ith=0,5
+
         iex=ips(iset,n)
         fxyc(n)=famps0(iex,ith,iii)*sqrt(pi/2.)*wkfac(iset) ! includes phase e^(-i delta_el)
-!     &             *sqrt(pi/2.)/sqrt(dk)  * phbin(iset)
-!      enddo !ith
 
-!      if(wrt)write(99,'(a,4i4,14g12.6)') 'iset,n,nial,ik,',
-!     &    iset,n,nial,ik,fxyc(1:6,n)
 
-!      if(wrt)write(99,'(a,i3,20e12.4)') '3 famp,iii=',iii,
-!     &  (famps0(iex,nial+ith,iii),ii=0,5)
+
 
 
       enddo !n 
       if2c=if2c+1
-!      tmat(iset,inc,iii)=f2c(xb,yb,xyt,fxyc,6,nex,nord,10,maxne) ! CHECK DIMS HERE!!!!!!!!!!!!!!!!
        tmat(iset,inc,iii)=cfival(yb,xyt,fxyc,nex,0d0)
-!c1      fin(iset,inc,iii)=f2c(xb,yb,xyt,fxyc2,6,nex,nord,10,50) ! TESTING
+
       if (wrt) then
           write(99,*)'iii=',iii,'xb,yb=',xb,yb
-!          write(99,'("xyt(1,:)=",20g12.5)') (xyt(1,ith),ith=1,6)
-!          write(99,'("xyt(2,:)=",20g12.5)') (xyt(2,ier),ier=1,nex)
-!          write(99,'("fxyc(1,:)=",12g12.5)') fxyc(1,1:nex)
-!          write(99,'("fxyc(2,:)=",12g12.5)') fxyc(2,1:nex)
           write(99,*)
           endif
-!          if(abs(tmat(iset,inc,iii)).gt.1e5) then
-!           write(*,*)'Big tmat for iset,inc,iii=',iset,inc,iii,
-!     &     tmat(iset,inc,iii)
-!          endif
       else 
          tmat(iset,inc,iii)=0
       endif ! k in this set?
@@ -1352,12 +1276,6 @@
       endif
       endif !lscoup
 
-!!! CHECK
-!      raux=cleb(rli,rnu,sn,sig,ji,rnu+sig)*
-!     .cleb(ji,rnu+sig,jci,mu,jpf,rnu+sig+mu)
-!      if (abs(raux-cgc(ind)).gt.1e-3) then
-!      write(99,*)'cgc mismatch!: rli,rnu,sig,mu,jpf=',rli,rnu,sig,mu,jpf     
-!      endif
 !AMMoro Sept 16
 !      ampt=ampt+(-xi)**li*cgc(ind)*ylm(li,inu)*  ! NOTE phbin() inserted here!!!!!
       caux=(-xi)**li*cgc(ind)*ylm(li,inu)*tmat(iset,inc,iam)
@@ -1419,14 +1337,10 @@
        enddo !ip
        endif
        
-!      write(77,315) ien,iv,ii,xsig,En
-!      STOP
-!      call flush(77)
+
 !     -----------------------------------------------------------------
 !     close the angle (core and valence thetas) and energy loops
 !     -----------------------------------------------------------------
-!      energ4(ien)=ev
-!      write(0,*)ec,energ3(ien),ev
 30    continue      
 20    continue
       enddo !ith
@@ -1438,21 +1352,22 @@
       print 510
 !MGR--------------------------------------------------------------------
       icount=0
-      do ith=1,nth
+      do its=1,nts
+            ith=itsl+(its-1)*mrescale
         do iv=1,itv
           do ien=1,iten
-            write(77,315) ien,iv,ith,xs3body(ien,iv,ith),energ3(ien)
+            write(88,315) ien,iv,its,xs3body(ien,iv,ith),energ3(ien)
             do ip=1,itphim
             icount=icount+1
-            if (phixs) write(777,318) ien,iv,ith,ip,                    &
-     &      xs3body_phi(ien,iv,ith,ip),energ3(ien),energ4(ien,iv,ith,ip)
+            if (phixs) write(788,318) ien,iv,itsl,ip,                    &
+     &      xs3body_phi(ien,iv,its,ip),energ3(ien)
             enddo !ip
           enddo
         enddo
       enddo    
       deallocate(xs3body,energ3)
       
-      if (phixs) deallocate(xs3body_phi,energ4)
+      if (phixs) deallocate(xs3body_phi)
       write(*,*)'xs3body_phi has',icount, 'elements'
 !-----------------------------------------------------------------------      
       call cpu_time(tf)
